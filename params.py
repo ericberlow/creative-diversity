@@ -117,6 +117,17 @@ creative_species_dict = {'Creative Species 1': 'Mono Routinus',
                          'Creative Species 7': 'Solo Noctus',
     }
 
+# readable names for each Creative Species (from Table 2 of the manuscript) - used as figure labels
+creative_species_names = {'Creative Species 1': 'Solitary Stabilizer',
+                          'Creative Species 2': 'Dynamic Risk-Taker',
+                          'Creative Species 3': 'Collaborative Explorer',
+                          'Creative Species 4': 'Deep-Dive Innovator',
+                          'Creative Species 5': 'Social Catalyst',
+                          'Creative Species 6': 'Introspective Visionary',
+                          'Creative Species 7': 'Twilight Trailblazer',
+                          'Creative Species 8': 'Small Clusters', # 23 small unstable clusters grouped together
+    }
+
 ####################
 ## openmappr attribute render types 
 
