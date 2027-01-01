@@ -4,11 +4,11 @@
 Make the figures for the 2026 manuscript, labeled with the Creative Species names from Table 2.
 
 To run: open this file in PyCharm and hit Run. No parameters needed.
-Each figure is saved to figures/publication_2026 as a 600 dpi .tif, and the charts also as a vector .pdf.
+Each figure is saved to figures/publication_2026 as a 600 dpi .tif and a vector .pdf.
 
   Fig1a  creative habits (% of people)
   Fig1b  Creative Species (% of people)
-  Fig2   archetype network (a = drawn from the network data, b = saved images)
+  Fig2   archetype network (a = everyone, b = people with a habit highlighted)
   Fig3   creative habits network
   Fig4   disciplines by Creative Species (a = percent difference, b = z-score)
   Fig5   gender by Creative Species (a = percent difference, b = z-score)
@@ -30,10 +30,10 @@ matplotlib.use("Agg")  # only write files, don't open plot windows
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from matplotlib import font_manager, patheffects
+from matplotlib import patheffects
 from matplotlib.collections import LineCollection
 from matplotlib.colors import to_rgb
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
 
 import params
 
@@ -44,7 +44,6 @@ network_file = params.datapath / "final_results" / "CreativeStyle_Network.xlsx"
 figure_data_path = params.datapath / "final_results" / "figure_data"
 archetype_network_file = params.datapath / "final_results" / "CreativeStyle_Archetype_Network.xlsx"
 habits_network_file = params.datapath / "final_results" / "Habits_Network.xlsx"
-panel_b_path = params.figpath / "source"
 
 # outputs
 out_path = params.figpath / "publication_2026"
@@ -54,6 +53,8 @@ DPI = 600
 species_ids = list(params.creative_species_names.keys())
 species_names = list(params.creative_species_names.values())
 species_colors = dict(zip(species_names, params.cluster_colors))
+# darker shade of each species color, for the outlines in Figure 2b (from the original image)
+DARK_OUTLINES = ["#255c6d", "#932914", "#a16622", "#72140b", "#0a232f", "#360e56", "#1a4131"]
 
 # chart style
 GRID_COLOR = "#d9d9d9"
@@ -128,11 +129,11 @@ def format_percent_axis(ax):
 # Figure 2 - archetype network
 ##############################################################
 
-def draw_archetype_network(df_nodes, df_links, width, height, zoom):
-    """Draw the panel a network from the saved node positions and links. Returns an image."""
+def draw_archetype_network(ax, df_nodes, df_links, points_per_pixel):
+    """Draw the panel a network on ax, where one unit = one pixel of the original image."""
     # convert the saved t-SNE positions to pixels, so the network sits where it did in the original image
     nodes = df_nodes[["id", "Cluster", "ClusterCentrality"]].copy()
-    nodes["x"] = 892 + 16.33 * df_nodes["x_tsne"]
+    nodes["x"] = 1082 + 16.33 * df_nodes["x_tsne"]
     nodes["y"] = 423 - 14.40 * df_nodes["y_tsne"]
     # more archetypal people get larger nodes
     nodes["radius"] = 3.6 + 1.15 * nodes["ClusterCentrality"]
@@ -155,86 +156,89 @@ def draw_archetype_network(df_nodes, df_links, width, height, zoom):
     light_colors = 0.65 * node_colors + 0.35
     link_colors = light_colors[target]
 
-    # one unit on the axes = one pixel of the original image
-    fig = plt.figure(figsize=(width / 100, height / 100), dpi=100 * zoom)
+    ax.add_collection(LineCollection(curves, colors=link_colors, linewidths=0.625 * points_per_pixel, alpha=0.6))
+    ax.scatter(nodes["x"], nodes["y"], s=(2 * nodes["radius"] * points_per_pixel) ** 2, c=node_colors,
+               edgecolors=light_colors, linewidths=0.4167 * points_per_pixel, zorder=3)
+
+
+def draw_habit_network(ax, df_nodes, df_links, habit, left, top, points_per_pixel):
+    """Draw one panel b network: people with this habit stand out, everyone else is faded."""
+    # convert the saved t-SNE positions to pixels, so each panel matches its original image
+    nodes = df_nodes[["id", "Cluster", "ClusterCentrality"]].copy()
+    nodes["x"] = left + 226.4 + 6.173 * df_nodes["x_tsne"]
+    nodes["y"] = top + 169.6 - 6.342 * df_nodes["y_tsne"]
+    nodes["radius"] = 1.23 + 0.79 * nodes["ClusterCentrality"]  # more archetypal people get larger nodes
+    nodes["has_habit"] = [habit in habits.split("|") for habits in df_nodes["Creative_Habits"]]
+    nodes["color"] = nodes["Cluster"].map(dict(zip(species_ids, params.cluster_colors)))
+    nodes["outline"] = nodes["Cluster"].map(dict(zip(species_ids, DARK_OUTLINES)))
+
+    # faded colors are 25% species color and 75% white
+    faded_colors = 0.25 * np.array([to_rgb(c) for c in nodes["color"]]) + 0.75
+
+    ### links: thin, faded straight lines behind everything
+    xy = nodes[["x", "y"]].to_numpy()
+    row_of_id = pd.Series(range(len(nodes)), index=nodes["id"])
+    source = row_of_id[df_links["Source"]].to_numpy()
+    target = row_of_id[df_links["Target"]].to_numpy()
+    lines = np.stack([xy[source], xy[target]], axis=1)
+    ax.add_collection(LineCollection(lines, colors=faded_colors[target], linewidths=0.3 * points_per_pixel,
+                                     alpha=0.2))
+
+    ### people without the habit
+    has_habit = nodes["has_habit"].to_numpy()
+    others = nodes[~has_habit]
+    ax.scatter(others["x"], others["y"], s=(2 * others["radius"] * points_per_pixel) ** 2,
+               c=faded_colors[~has_habit], edgecolors="white", linewidths=0.25 * points_per_pixel, zorder=3)
+
+    ### people with the habit, on top, with a thick dark outline
+    outline_width = 1.57
+    people = nodes[has_habit]
+    diameter = 2 * people["radius"] + outline_width  # the outline is centered on the edge of the circle
+    ax.scatter(people["x"], people["y"], s=(diameter * points_per_pixel) ** 2, c=people["color"],
+               edgecolors=people["outline"], linewidths=outline_width * points_per_pixel, zorder=4)
+
+
+def make_figure_2(df_nodes, df_links):
+    """Network figure: a = everyone, b = the same network with the people who have one habit highlighted."""
+    # all positions are in pixels of the original image, plus white space on the left for the legend
+    width, height = 1690, 1633
+    inches_wide = 7.1  # full journal page width
+    points_per_pixel = inches_wide * 72 / width
+    fig = plt.figure(figsize=(inches_wide, inches_wide * height / width))
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_xlim(0, width)
     ax.set_ylim(height, 0)
     ax.axis("off")
-    ax.add_collection(LineCollection(curves, colors=link_colors, linewidths=0.45, alpha=0.6))
-    points_per_pixel = 0.72
-    ax.scatter(nodes["x"], nodes["y"], s=(2 * nodes["radius"] * points_per_pixel) ** 2, c=node_colors,
-               edgecolors=light_colors, linewidths=0.3, zorder=3)
-    fig.canvas.draw()
-    network = Image.fromarray(np.asarray(fig.canvas.buffer_rgba())).convert("RGB")
-    plt.close(fig)
-    return network
 
+    def write(text, x, y, size):
+        # x = left edge of the text, y = middle of the text, size = text height in pixels
+        # matplotlib places text by its baseline, which for Arial is 0.35 of the text size below the middle
+        ax.text(x, y + 0.35 * size, text, fontsize=size * points_per_pixel, color="#404040", va="baseline", zorder=5)
 
-def make_figure_2(df_nodes, df_links):
-    """Network figure: panel a drawn from the data, panel b from saved images, plus the legend."""
-    # size of the original image, in pixels
-    width, height = 1500, 1633
+    ### panel a
+    draw_archetype_network(ax, df_nodes, df_links, points_per_pixel)
+    write("a)", 538, 99, 29)
 
-    # All positions below are in pixels of the original image.
-    # Everything is drawn 3 times larger so it stays sharp.
-    zoom = 3
-    # the names are longer than "Cluster_1", so add white space on the left to make room
-    extra_width = 190
+    ### panel b: habit, its label, where the network goes (left, top), and where the label goes (left, middle)
+    write("b)", 528, 860, 29)
+    panels = [("Monotasker", "Monotaskers", (545, 882), (528, 924)),
+              ("Multitasker", "Multitaskers", (1001, 882), (1373, 924)),
+              ("Routine-Seeker", "Routine Seekers", (541, 1230), (528, 1268)),
+              ("Novelty-Seeker", "Novelty Seekers", (995, 1233), (1373, 1281))]
+    for habit, label, (left, top), (label_left, label_middle) in panels:
+        draw_habit_network(ax, df_nodes, df_links, habit, left, top, points_per_pixel)
+        write(label, label_left, label_middle, 22)
 
-    # where the legend goes
-    legend_left, legend_top, legend_bottom = 57, 277, 697
-    swatch_width = 23
-    # number of people per species in this network
+    ### legend, with the number of people per species in this network
     counts = df_nodes["Cluster"].value_counts().reindex(species_ids[:7])
-
-    # panel b starts below this row
-    panel_b_top = 836
-    # size of each panel b network, and where each one and its label go: (left, top)
-    panel_size = (440, 327)
-    panels = [("Monotaskers", "Fig2b_monotaskers.png", (355, 882), (338, 924)),
-              ("Multitaskers", "Fig2b_multitaskers.png", (811, 882), (1183, 924)),
-              ("Routine Seekers", "Fig2b_routine_seekers.png", (351, 1230), (338, 1268)),
-              ("Novelty Seekers", "Fig2b_novelty_seekers.png", (805, 1233), (1183, 1281))]
-
-    ### draw the panel a network on a white page
-    image = Image.new("RGB", ((width + extra_width) * zoom, height * zoom), "white")
-    network = draw_archetype_network(df_nodes, df_links, width, panel_b_top, zoom)
-    image.paste(network, (extra_width * zoom, 0))
-
-    ### add the panel b networks. These images are from Figures_networks.pptx.
-    # Don't use the older Fig2.tif for this: its panel b has the colors of species 1 and 2 swapped.
-    for label, file_name, (left, top), label_position in panels:
-        panel = Image.open(panel_b_path / file_name).convert("RGB")
-        panel = panel.resize((panel_size[0] * zoom, panel_size[1] * zoom), Image.LANCZOS)
-        image.paste(panel, ((left + extra_width) * zoom, top * zoom))
-
-    ### write all the text
-    draw = ImageDraw.Draw(image)
-    font_file = font_manager.findfont("Arial")
-    legend_font = ImageFont.truetype(font_file, 29 * zoom)
-    label_font = ImageFont.truetype(font_file, 22 * zoom)
-
-    def write(text, x, y, font):
-        # x = left edge of the text, y = middle of the text
-        draw.text((x * zoom, y * zoom), text, font=font, fill="#404040", anchor="lm")
-
-    row_height = (legend_bottom - legend_top) / len(counts)
+    row_height = 60
     for i, count in enumerate(counts):
-        row_top = legend_top + i * row_height
-        row_middle = row_top + row_height / 2
-        draw.rectangle([legend_left * zoom, row_top * zoom + 2, (legend_left + swatch_width) * zoom,
-                        (row_top + row_height) * zoom - 2], fill=params.cluster_colors[i])
-        write(f"({count})", 95, row_middle, legend_font)
-        write(species_names[i], 172, row_middle, legend_font)
-
-    write("a)", 348 + extra_width, 99, legend_font)
-    write("b)", 338 + extra_width, 860, legend_font)
-    for label, file_name, panel_position, (left, middle) in panels:
-        write(label, left + extra_width, middle, label_font)
-
-    image.save(out_path / "Fig2.tif", dpi=(DPI, DPI), compression="tiff_lzw")
-    print("saved Fig2")
+        row_top = 277 + i * row_height
+        ax.add_patch(plt.Rectangle((57, row_top + 0.7), 23, row_height - 1.4, color=params.cluster_colors[i],
+                                   linewidth=0))
+        write(f"({count})", 95, row_top + row_height / 2, 29)
+        write(species_names[i], 172, row_top + row_height / 2, 29)
+    save_figure(fig, "Fig2")
 
 
 ##############################################################
